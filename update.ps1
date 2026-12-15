@@ -4,17 +4,17 @@ param([string]$InstallPath)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$baseUrl = 'https://raw.githubusercontent.com/JMS23w/postulant-updates/main'
 $exeName = 'Testing.Postulant.WPF.exe'
 $files = @(
-    @{ Name = $exeName; SHA256 = '8EAEE793D067259D00DD0D38863D09DE0D02291B1A7DAB0CE90AF17ADA63BB3D' }
-    @{ Name = 'Testing.Postulant.WPF.Support.dll'; SHA256 = '8EAEE793D067259D00DD0D38863D09DE0D02291B1A7DAB0CE90AF17ADA63BB3D' }
+    @{ Name = $exeName }
+    @{ Name = 'Testing.Postulant.WPF.Support.dll' }
 )
 
-foreach ($file in $files) {
-    $file.Source = Join-Path $PSScriptRoot $file.Name
-    if ((Get-FileHash -LiteralPath $file.Source -Algorithm SHA256).Hash -ne $file.SHA256) {
-        throw "El archivo del parche no coincide con el SHA-256 esperado: $($file.Name)"
-    }
+function Test-FileContentEqual($firstPath, $secondPath) {
+    $first = [IO.File]::ReadAllBytes($firstPath)
+    $second = [IO.File]::ReadAllBytes($secondPath)
+    return [System.Collections.StructuralComparisons]::StructuralEqualityComparer.Equals($first, $second)
 }
 
 $cache = Join-Path $env:LOCALAPPDATA 'Apps\2.0'
@@ -63,13 +63,18 @@ try {
 }
 
 try {
+    foreach ($file in $files) {
+        $file.Source = [IO.Path]::GetTempFileName()
+        Invoke-WebRequest -Uri "$baseUrl/$($file.Name)" -OutFile $file.Source -UseBasicParsing
+    }
+
     $changes = @(foreach ($file in $files) {
         $file.Destination = Join-Path $target $file.Name
         if (Test-Path -LiteralPath $file.Destination -PathType Container) {
             throw "Existe una carpeta con el nombre del archivo de destino: $($file.Destination)"
         }
         $file.Existed = Test-Path -LiteralPath $file.Destination -PathType Leaf
-        if (-not $file.Existed -or (Get-FileHash -LiteralPath $file.Destination -Algorithm SHA256).Hash -ne $file.SHA256) {
+        if (-not $file.Existed -or -not (Test-FileContentEqual $file.Destination $file.Source)) {
             $file
         }
     })
@@ -101,7 +106,7 @@ try {
             Copy-Item -LiteralPath $file.Source -Destination $file.Destination -Force
         }
         foreach ($file in $files) {
-            if ((Get-FileHash -LiteralPath $file.Destination -Algorithm SHA256).Hash -ne $file.SHA256) {
+            if (-not (Test-FileContentEqual $file.Destination $file.Source)) {
                 throw "Fallo la verificacion de $($file.Name) despues de copiar."
             }
         }
@@ -112,7 +117,7 @@ try {
                 if ($file.Existed) {
                     $original = Join-Path $backup $file.Name
                     if (-not (Test-Path -LiteralPath $file.Destination -PathType Leaf) -or
-                        (Get-FileHash -LiteralPath $file.Destination).Hash -ne (Get-FileHash -LiteralPath $original).Hash) {
+                        -not (Test-FileContentEqual $file.Destination $original)) {
                         Copy-Item -LiteralPath $original -Destination $file.Destination -Force
                     }
                 } elseif (Test-Path -LiteralPath $file.Destination -PathType Leaf) {
@@ -130,6 +135,16 @@ try {
 
     Write-Host "Parche instalado. EXE y DLL verificados en $target"
     Write-Host "Respaldo: $backup"
+    try {
+        Start-Process -FilePath $targetExe -WorkingDirectory $target
+    } catch {
+        throw "El parche quedo instalado y verificado. No se pudo abrir Postulant automaticamente: $($_.Exception.Message). Puedes abrirlo desde su acceso directo."
+    }
 } finally {
     $lock.Dispose()
+    foreach ($file in $files) {
+        if ($file.ContainsKey('Source')) {
+            Remove-Item -LiteralPath $file.Source -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
