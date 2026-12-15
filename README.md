@@ -12,12 +12,18 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\update.ps1
 
 Puedes usar `-WhatIf` para comprobar qué carpeta detecta o `-InstallPath` para indicar una carpeta concreta de la instalación ClickOnce.
 
-Para descargar y aplicar el parche desde GitHub, inicia sesión en `gh` con una cuenta que tenga acceso al repositorio privado y ejecuta:
+Para descargar y aplicar el parche desde el repositorio público, ejecuta este bloque completo en PowerShell:
 
 ```powershell
-$repo = Join-Path $env:TEMP ('postulant-updates-' + [guid]::NewGuid().ToString('N'))
-gh repo clone JMS23w/postulant-updates $repo -- --depth 1
-if ($LASTEXITCODE -eq 0) { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'update.ps1') }
+& {
+    $base = 'https://raw.githubusercontent.com/JMS23w/postulant-updates/main'
+    $dir = Join-Path $env:TEMP ('postulant-updates-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+    foreach ($file in 'update.ps1', 'Testing.Postulant.WPF.exe', 'Testing.Postulant.WPF.Support.dll') {
+        Invoke-WebRequest -Uri "$base/$file" -OutFile (Join-Path $dir $file) -UseBasicParsing -ErrorAction Stop
+    }
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'update.ps1')
+}
 ```
 
 Los tres archivos deben viajar juntos. Cuando prepares otra versión, reemplaza los binarios en el repositorio y actualiza sus SHA-256 en `update.ps1` en el mismo commit.
