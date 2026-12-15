@@ -1,79 +1,57 @@
-[CmdletBinding(SupportsShouldProcess)]
-param([string]$InstallPath)
-
 $ErrorActionPreference = 'Stop'
+if ($args.Count -gt 0) {
+    throw 'Ejecuta update.ps1 sin argumentos.'
+}
 
 $baseUrl = 'https://raw.githubusercontent.com/JMS23w/postulant-updates/main'
-$exeName = 'Testing.Postulant.WPF.exe'
-$fileNames = @($exeName, 'Testing.Postulant.WPF.Support.dll')
-$cache = Join-Path $env:LOCALAPPDATA 'Apps\2.0'
+$processName = 'Testing.Postulant.WPF'
+$exeName = "$processName.exe"
+$fileNames = @($exeName, "$processName.Support.dll")
 
-if ($InstallPath) {
-    $target = (Get-Item -LiteralPath $InstallPath).FullName
-    if (-not $target.StartsWith("$cache\", [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Selecciona una carpeta de instalacion dentro de $cache."
-    }
-} else {
-    $candidates = @(Get-ChildItem -LiteralPath $cache -Filter $exeName -File -Recurse -ErrorAction SilentlyContinue)
-    if ($candidates.Count -eq 0) {
-        throw "No se encontro $exeName en $cache. Inicia la aplicacion una vez con esta cuenta de Windows."
-    }
-    if ($candidates.Count -gt 1) {
-        $runningPaths = @(Get-Process -Name 'Testing.Postulant.WPF' -ErrorAction SilentlyContinue | ForEach-Object Path)
-        $active = @($candidates | Where-Object { $_.FullName -in $runningPaths })
-        if ($active.Count -ne 1) {
-            throw 'Hay varias instalaciones. Abre la que quieres actualizar o usa -InstallPath.'
-        }
-        $candidates = $active
-    }
-    $target = $candidates[0].DirectoryName
+# Buscar la instalacion ClickOnce mas reciente.
+$root = Join-Path $env:LOCALAPPDATA 'Apps\2.0'
+$installed = Get-ChildItem -LiteralPath $root -File -Recurse -Filter $exeName -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (-not $installed) {
+    throw "No se encontro $exeName. Abre Postulant una vez y vuelve a ejecutar el actualizador."
 }
-
-$targetExe = Join-Path $target $exeName
-if (-not (Test-Path -LiteralPath $targetExe -PathType Leaf)) {
-    throw "No se encontro el ejecutable instalado en $target."
-}
-if (-not $PSCmdlet.ShouldProcess($target, 'Aplicar el parche de Postulant (EXE y DLL)')) {
-    return
-}
+$target = $installed.DirectoryName
 
 $backupRoot = Join-Path $env:LOCALAPPDATA 'PostulantUpdates\Backups'
 New-Item -Path $backupRoot -ItemType Directory -Force | Out-Null
 $lock = [IO.File]::Open((Join-Path $backupRoot 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 $downloads = @{}
 try {
+    # Descargar los dos archivos de Postulant.
     foreach ($name in $fileNames) {
         $downloads[$name] = [IO.Path]::GetTempFileName()
         Invoke-WebRequest -Uri "$baseUrl/$name" -OutFile $downloads[$name] -UseBasicParsing
     }
 
-    foreach ($process in (Get-Process -Name 'Testing.Postulant.WPF' -ErrorAction SilentlyContinue)) {
-        if ($process.Path -eq $targetExe -and -not $process.HasExited -and
-            (-not $process.CloseMainWindow() -or -not $process.WaitForExit(10000))) {
-            throw 'Cierra Postulant y ejecuta el parche otra vez.'
-        }
-    }
+    # Cerrar Postulant si esta abierto.
+    Get-Process -Name $processName -ErrorAction SilentlyContinue |
+        Stop-Process -Force -PassThru | Wait-Process -Timeout 10
 
+    # Respaldar y reemplazar el EXE y la DLL.
     $backup = Join-Path $backupRoot ([guid]::NewGuid().ToString())
     New-Item -Path $backup -ItemType Directory | Out-Null
     foreach ($name in $fileNames) {
         $destination = Join-Path $target $name
         if (Test-Path -LiteralPath $destination -PathType Container) {
-            throw "Existe una carpeta con el nombre del archivo de destino: $destination"
+            throw "Existe una carpeta en el destino del archivo: $destination"
         }
         if (Test-Path -LiteralPath $destination -PathType Leaf) {
             Copy-Item -LiteralPath $destination -Destination $backup
         }
     }
+    Write-Host "Respaldo: $backup"
 
-    $attempted = @()
     try {
         foreach ($name in $fileNames) {
-            $attempted += $name
             Copy-Item -LiteralPath $downloads[$name] -Destination (Join-Path $target $name) -Force
         }
     } catch {
-        foreach ($name in $attempted) {
+        foreach ($name in $fileNames) {
             $original = Join-Path $backup $name
             $destination = Join-Path $target $name
             if (Test-Path -LiteralPath $original -PathType Leaf) {
@@ -82,12 +60,12 @@ try {
                 Remove-Item -LiteralPath $destination -Force -ErrorAction Continue
             }
         }
-        throw "Fallo la copia. Respaldo: $backup. Error: $($_.Exception.Message)"
+        throw
     }
 
-    Write-Host "Parche instalado en $target"
-    Write-Host "Respaldo: $backup"
-    Start-Process -FilePath $targetExe -WorkingDirectory $target
+    # Volver a abrir Postulant.
+    Start-Process -FilePath $installed.FullName -WorkingDirectory $target
+    Write-Host 'Postulant actualizado.'
 } finally {
     $lock.Dispose()
     foreach ($path in $downloads.Values) {
