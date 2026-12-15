@@ -63,8 +63,6 @@ try {
         throw
     }
 
-    # Volver a abrir Postulant.
-    Start-Process -FilePath $installed.FullName -WorkingDirectory $target
     Write-Host 'Postulant actualizado.'
 } finally {
     $lock.Dispose()
