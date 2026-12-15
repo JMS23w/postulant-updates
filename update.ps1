@@ -63,6 +63,12 @@ try {
         throw
     }
 
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.Clipboard]::Clear()
+    } catch {
+        Write-Warning 'No se pudo limpiar el portapapeles.'
+    }
     Write-Host 'Postulant actualizado.'
 } finally {
     $lock.Dispose()
